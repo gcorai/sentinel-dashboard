@@ -55,6 +55,19 @@ export function parseImport(fileName, text) {
   }
 
   const value = JSON.parse(text);
+  if (object(value) && value.kind === "sentinel-ml-research") {
+    check(value.version === 1 && /^ml-[0-9a-f]{20}$/.test(value.model_id) &&
+      typeof value.synthetic === "boolean" && value.status === "research_only" &&
+      object(value.identity) && object(value.model) && object(value.statistics) && object(value.folds) &&
+      Array.isArray(value.features) && Array.isArray(value.model.weights) &&
+      value.features.length === value.model.weights.length && value.model.weights.every(finite) &&
+      Array.isArray(value.comparisons) && value.comparisons.every(item => object(item) && object(item.holdout)) &&
+      Array.isArray(value.contexts) && value.contexts.every(object) &&
+      Array.isArray(value.validation_candidates) && value.validation_candidates.every(object) &&
+      ["train","validation","holdout"].every(key=>object(value.folds[key])),
+      "Unsupported or invalid machine-learning research report.");
+    return {kind:"learning", data:value};
+  }
   if (object(value) && Array.isArray(value.trades) && Array.isArray(value.decisions)) {
     check(finite(value.cash) && finite(value.drawdown) && Array.isArray(value.positions) &&
       object(value.history), "Ledger is missing account, risk or history fields.");
@@ -79,7 +92,7 @@ export function parseImport(fileName, text) {
       Array.isArray(entry.trials) && entry.trials.every(object)), "Research report has invalid strategy results.");
     return {kind:"report", data:value};
   }
-  throw new Error("Choose a SENTINEL ledger JSON, validation report JSON, or candle CSV.");
+  throw new Error("Choose a SENTINEL ledger JSON, validation or model research report JSON, or candle CSV.");
 }
 
 export function validateReplay(replay) {

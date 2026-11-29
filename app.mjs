@@ -6,6 +6,7 @@ const pages = {
   markets:["Markets","Historical midpoint prices for EUR/USD and GBP/USD."],
   trades:["Trade history","Closed simulated positions and their outcomes."],
   strategies:["Strategies","Results for each of SENTINEL’s five strategies."],
+  learning:["Model research","Offline learning experiments and held-out pattern outcomes."],
   research:["Research","Validation trials, holdout metrics, and backtest records."],
   risk:["Risk management","Drawdown, open exposure, and engine risk controls."],
   decisions:["Rejected setups","Rejection reasons and what-if outcomes for missed setups."],
@@ -36,6 +37,9 @@ let data = demonstration();
 let demo = true;
 let loaded = {};
 let tradeFilter = "all";
+let learningId = "";
+let outcomeKind = "filled";
+let contextStrategy = "all";
 let riskObserver;
 let replayIndex = 0;
 let replayTimer = null;
@@ -139,6 +143,59 @@ function renderResearch(stats) {
     ["Strategy","Trials","Threshold","Reward / risk","Lookback","Max bars","Trades","Net P&L","Drawdown"],trials,failures.research))}`;
 }
 
+function renderLearning() {
+  const reports=Object.values(data.learning ?? {});
+  const selected=data.learning?.[learningId] ?? reports.at(-1);
+  if (!selected) return panel("Model experiments",empty("Import a SENTINEL model research JSON to compare models and explore patterns."));
+  const {identity,statistics,folds}=selected;
+  const decimal=value=>Number.isFinite(value)?value.toFixed(3):"—";
+  const meanR=value=>Number.isFinite(value)?value.toFixed(2)+" R":"—";
+  const sameStudy=item=>["data_id","ledger_id","report_id","train_until","holdout_from"].every(key=>
+    typeof identity[key]==="string" && identity[key]===item.identity[key]) && item.synthetic===selected.synthetic;
+  const cohort=selected.contexts.filter(item=>item.origin===outcomeKind &&
+    (contextStrategy==="all" || item.strategy===contextStrategy));
+  const foldRows=["train","validation","holdout"].map(key=>[human(key),num(folds[key].samples),
+    num(folds[key].days),num(folds[key].wins)]);
+  return `<div class="grid halves">
+    ${panel("Model version",`<label class="inline">Version <select id="learning-model">
+      ${reports.map(item=>`<option value="${esc(item.model_id)}" ${item===selected?"selected":""}>${esc(item.model_id)}${item.synthetic?" · synthetic":""}</option>`).join("")}
+    </select></label>`+rows([["Source",selected.synthetic?"Synthetic · software test":"User-supplied data"],
+      ["Status","Research only"],["Model","Regularized logistic classifier"],["Selected penalty",decimal(selected.model.penalty)],
+      ["Validation begins",date(identity.train_until)],["Holdout begins",date(identity.holdout_from)]]))}
+    ${panel("Learning statistics",rows([["Signal timestamps",num(statistics.signal_timestamps)],
+      ["Resolved outcomes with features",num(statistics.resolved_outcomes)],
+      ["Skipped for insufficient feature history",num(statistics.no_feature_history)],
+      ["Removed at split boundaries",num(statistics.purged_boundary_outcomes)],
+      ["Holdout what-if outcomes",num(statistics.holdout_counterfactuals)]])
+      +table("Chronological splits",["Split","Filled trades","Signal days","Wins"],foldRows,"No splits recorded."))}
+  </div>
+  <div class="section">${panel("Same-holdout comparison",
+    "<p>Lower Brier scores indicate more accurate probabilities. Mean R is per selected outcome, without portfolio re-simulation.</p>"+
+    table("Model holdout comparisons",["Model","Samples","Brier","Accuracy","Selected","Selected mean R"],
+      selected.comparisons.map(item=>[human(item.model),num(item.holdout.samples),decimal(item.holdout.brier),
+        pct(item.holdout.accuracy),num(item.holdout.selected),meanR(item.holdout.selected_mean_r)]),
+      "No comparisons recorded.")+
+    table("Imported model versions",["Version","Comparable sample","Holdout Brier","Holdout accuracy"],
+      reports.map(item=>{const holdout=item.comparisons.find(result=>result.model==="regularized_logistic")?.holdout;
+        return [esc(item.model_id),sameStudy(item)?"Same split and inputs":"Different study",
+          decimal(holdout?.brier),pct(holdout?.accuracy)];}),"No versions imported."))}</div>
+  <div class="section">${panel("Validation trials",table("Regularization trials",["Penalty","Validation Brier","Accuracy"],
+    selected.validation_candidates.map(item=>[decimal(item.penalty),decimal(item.brier),pct(item.accuracy)]),
+    "No trials recorded."))}</div>
+  ${panel("Holdout patterns by regime",
+    `<div class="inline replay-controls"><label class="inline">Outcomes <select id="learning-origin">
+    <option value="filled" ${outcomeKind==="filled"?"selected":""}>Filled trades</option>
+    <option value="counterfactual" ${outcomeKind==="counterfactual"?"selected":""}>Rejected what-if</option></select></label>
+    <label class="inline">Strategy <select id="learning-strategy">
+    <option value="all">All strategies</option>${Object.entries(strategies).map(([key,label])=>
+      `<option value="${key}" ${contextStrategy===key?"selected":""}>${label}</option>`).join("")}
+    </select></label></div>`
+    + table("Held-out pattern outcomes",["Regime","Strategy","Pattern","Samples","Signal days","Win rate","Mean R","Support"],
+      cohort.map(item=>[esc(item.regime),strategyName(item.strategy),human(item.pattern),num(item.samples),
+        num(item.signal_days),pct(item.win_rate),meanR(item.mean_r),item.limited_support?"Limited":"Descriptive"]),
+      "No matching held-out outcomes."))}`;
+}
+
 function renderRisk(stats) {
   const ledger=data.ledger;
   return `<div class="grid halves">${panel("Account risk",ledger ? rows([
@@ -174,6 +231,7 @@ function renderStatus(market) {
   return `<div class="grid halves">${panel("Data files",rows([
     ["Paper ledger",data.ledger ? esc(loaded.ledger ?? "Demo ledger") : "Unavailable"],
     ["Validation report",data.report ? esc(loaded.report ?? "Demo report") : "Unavailable"],
+    ["Research model versions",num(Object.keys(data.learning ?? {}).length)],
     ["Candle CSV",data.candles ? esc(loaded.candles ?? "Demo candles") : "Unavailable"],
     ["Ledger last processed",date(data.ledger?.cursor)],
     ["Pending simulated signals",Array.isArray(data.ledger?.pending)?num(data.ledger.pending.length):"—"]
@@ -320,6 +378,7 @@ function render() {
       ${tradeTable((stats?.trades ?? []).filter(t=>tradeFilter==="all"||t.pair===tradeFilter),Infinity)}</section>`,
     strategies:()=>renderStrategies(stats),
     research:()=>renderResearch(stats),
+    learning:()=>renderLearning(),
     risk:()=>renderRisk(stats),
     decisions:()=>renderDecisions(),
     status:()=>renderStatus(market)
@@ -328,6 +387,10 @@ function render() {
   riskObserver?.disconnect();
   node("view").innerHTML=views[page]();
   node("trade-filter")?.addEventListener("change",event=>{tradeFilter=event.target.value;render();node("trade-filter").focus();});
+  for (const [id,apply] of [["learning-model",value=>{learningId=value;}],
+    ["learning-origin",value=>{outcomeKind=value;}],["learning-strategy",value=>{contextStrategy=value;}]]) {
+    node(id)?.addEventListener("change",event=>{apply(event.target.value);render();node(id)?.focus();});
+  }
   if(page==="replay") wireReplay(data.ledger?.replay?.frames ?? []);
   const draw=()=>{
     if(node("replay-chart")) refreshReplay(data.ledger.replay.frames);
@@ -362,7 +425,14 @@ node("files").addEventListener("change",async event=>{
       const {kind,data:value}=parseImport(file.name,await file.text());
       if(demo){data={};demo=false;}
       if(kind==="ledger") resetReplay();
-      data[kind]=value;loaded[kind]=file.name;
+      if(kind==="learning"){
+        data.learning ??= {};
+        data.learning[value.model_id]=value;
+        learningId=value.model_id;
+      } else {
+        data[kind]=value;
+        loaded[kind]=file.name;
+      }
       messages.push("Loaded "+file.name+".");
     }catch(error){messages.push(file.name+": "+error.message);}
   }
