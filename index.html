@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SENTINEL | Paper Trading Terminal</title>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to dashboard</a>
+<aside class="sidebar">
+  <a class="brand" href="#overview"><span class="shield" aria-hidden="true"><i></i></span><span>SENTINEL<small>Paper Trading Terminal</small></span></a>
+  <nav aria-label="Dashboard">
+    <a href="#overview" data-page="overview"><span aria-hidden="true">◈</span> Overview</a>
+    <a href="#markets" data-page="markets"><span aria-hidden="true">⌁</span> Markets</a>
+    <a href="#trades" data-page="trades"><span aria-hidden="true">≡</span> Trade history</a>
+    <a href="#strategies" data-page="strategies"><span aria-hidden="true">◇</span> Strategies</a>
+    <a href="#research" data-page="research"><span aria-hidden="true">▥</span> Research</a>
+    <a href="#risk" data-page="risk"><span aria-hidden="true">◉</span> Risk</a>
+    <a href="#decisions" data-page="decisions"><span aria-hidden="true">◎</span> Rejected setups</a>
+    <a href="#status" data-page="status"><span aria-hidden="true">⊡</span> System status</a>
+  </nav>
+  <div class="side-status"><span class="dot"></span> Simulation only</div>
+</aside>
+<main id="main" tabindex="-1">
+  <header class="top"><div class="context">WORKSPACE <span>/</span> <strong id="breadcrumb">OVERVIEW</strong></div>
+  <div class="actions"><button id="demo" type="button" class="subtle">Show demo</button><button id="import" type="button" class="primary">Import files</button>
+  <input id="files" type="file" accept=".json,.csv,application/json,text/csv" multiple hidden></div></header>
+  <div class="content">
+    <div class="page-head"><div><h1 id="title">Overview</h1><p id="subtitle"></p></div><span class="mode" id="mode"></span></div>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <div id="view"></div>
+    <footer><span>SENTINEL</span><span>Paper trading · Browser-local files</span></footer>
+  </div>
+</main>
+</body>
+</html>
