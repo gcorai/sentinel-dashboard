@@ -70,6 +70,7 @@ export function parseImport(fileName, text) {
     for (const records of Object.values(value.history)) {
       check(Array.isArray(records) && records.every(validBar), "Ledger includes invalid price bars.");
     }
+    if (value.replay !== undefined) validateReplay(value.replay);
     return {kind:"ledger", data:value};
   }
   if (object(value) && object(value.research) && object(value.portfolio) && Array.isArray(value.rules)) {
@@ -79,6 +80,20 @@ export function parseImport(fileName, text) {
     return {kind:"report", data:value};
   }
   throw new Error("Choose a SENTINEL ledger JSON, validation report JSON, or candle CSV.");
+}
+
+export function validateReplay(replay) {
+  check(object(replay) && replay.version === 1 && typeof replay.synthetic === "boolean" &&
+    typeof replay.complete === "boolean" && Array.isArray(replay.frames), "Unknown replay format.");
+  let previous = -Infinity;
+  for (const frame of replay.frames) {
+    check(object(frame) && time(frame.time) && Date.parse(frame.time) > previous &&
+      [frame.cash, frame.equity, frame.drawdown].every(finite) &&
+      [frame.open_positions, frame.closed_trades, frame.signals].every(value => Number.isInteger(value) && value >= 0) &&
+      object(frame.prices) && Object.values(frame.prices).every(value => finite(value) && value > 0),
+      "Replay contains an invalid or out-of-order frame.");
+    previous = Date.parse(frame.time);
+  }
 }
 
 export function account(ledger) {

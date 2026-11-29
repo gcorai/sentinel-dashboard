@@ -2,6 +2,7 @@ import {account, demonstration, pairs, parseImport, rejectedStats, strategies} f
 
 const pages = {
   overview:["Overview","Account performance and recent simulated activity."],
+  replay:["Simulation replay","Step through a historical run recorded by the Python paper engine."],
   markets:["Markets","Historical midpoint prices for EUR/USD and GBP/USD."],
   trades:["Trade history","Closed simulated positions and their outcomes."],
   strategies:["Strategies","Results for each of SENTINEL’s five strategies."],
@@ -36,6 +37,19 @@ let demo = true;
 let loaded = {};
 let tradeFilter = "all";
 let riskObserver;
+let replayIndex = 0;
+let replayTimer = null;
+let replaySpeed = 4;
+
+function pauseReplay() {
+  if (replayTimer !== null) clearTimeout(replayTimer);
+  replayTimer = null;
+}
+
+function resetReplay() {
+  pauseReplay();
+  replayIndex = 0;
+}
 const failures = {trade:"Import a paper ledger to see simulated trades.",research:"Import a validation report to see research results.",ledger:"Import a paper ledger to see account data."};
 
 function tradeTable(trades, limit) {
@@ -169,6 +183,78 @@ function renderStatus(market) {
     `${num(market[pair].length)} candles · ${date(market[pair].at(-1).time)}` : "Unavailable"])))}`;
 }
 
+function renderReplay() {
+  const replay = data.ledger?.replay;
+  if (!replay?.frames.length) return panel("Engine playback",
+    empty("Import a simulation export with replay frames to start playback."));
+  const length = replay.frames.length;
+  return `<div class="grid split">
+    ${panel("Recorded equity", `<p>${replay.synthetic ? "Synthetic software-test data." : "Imported historical simulation."}
+      Playback uses recorded results. The chart shows up to 500 frames.</p>
+      <div class="replay-controls inline">
+        <button id="play" type="button" class="primary">Start</button>
+        <button id="pause" type="button" class="subtle" disabled>Pause</button>
+        <button id="reset" type="button" class="subtle">Reset playback</button>
+        <label class="inline">Frames/sec <select id="replay-speed">${[1,4,12,30].map(value=>
+          `<option ${value===replaySpeed ? "selected" : ""}>${value}</option>`).join("")}</select></label>
+      </div>
+      <label for="replay-position" class="muted">Frame <span id="frame-count"></span></label>
+      <input type="range" id="replay-position" min="0" max="${length-1}" value="${replayIndex}" />
+      ${chart("replay-chart","Marked equity through the selected replay frame")}`, "feature")}
+    ${panel("Selected timestamp", rows([
+      ["Run status",replay.complete ? "Complete export" : "Checkpoint export"],
+      ["Closed candle time",'<span id="frame-time"></span>'],
+      ["Virtual cash",'<span id="frame-cash"></span>'],["Marked equity",'<span id="frame-equity"></span>'],
+      ["Maximum drawdown so far",'<span id="frame-drawdown"></span>'],
+      ["Open positions",'<span id="frame-positions"></span>'],
+      ["Closed simulated trades",'<span id="frame-trades"></span>'],
+      ["Logged decisions",'<span id="frame-signals"></span>'],
+      ...pairs.map(pair=>[pairName(pair),`<span id="frame-${pair}"></span>`])
+    ]))}
+  </div>`;
+}
+
+function refreshReplay(frames) {
+  const frame=frames[replayIndex];
+  node("frame-count").textContent=`${replayIndex+1} / ${frames.length}`;
+  node("replay-position").value=replayIndex;
+  node("frame-time").textContent=date(frame.time);
+  node("frame-cash").textContent=fmt(frame.cash);
+  node("frame-equity").textContent=fmt(frame.equity);
+  node("frame-drawdown").textContent=pct(frame.drawdown);
+  node("frame-positions").textContent=num(frame.open_positions);
+  node("frame-trades").textContent=num(frame.closed_trades);
+  node("frame-signals").textContent=num(frame.signals);
+  for (const pair of pairs) node("frame-"+pair).textContent=price(frame.prices[pair]);
+  node("pause").disabled=replayTimer===null;
+  node("play").textContent=replayIndex===frames.length-1 ? "Play again" : replayIndex ? "Resume" : "Start";
+  node("play").disabled=replayTimer!==null || frames.length<2;
+  paint(node("replay-chart"),frames.slice(Math.max(0,replayIndex-499),replayIndex+1).map(item=>item.equity),false,false);
+}
+
+function wireReplay(frames) {
+  if (!node("play")) return;
+  const update=()=>refreshReplay(frames);
+  function tick() {
+    replayIndex++;
+    if (replayIndex>=frames.length-1) pauseReplay();
+    else replayTimer=setTimeout(tick,1000/replaySpeed);
+    update();
+  }
+  node("play").addEventListener("click",()=>{
+    if (replayIndex===frames.length-1) replayIndex=0;
+    replayTimer=setTimeout(tick,1000/replaySpeed);
+    update();
+  });
+  node("pause").addEventListener("click",()=>{pauseReplay();update();});
+  node("reset").addEventListener("click",()=>{resetReplay();update();});
+  node("replay-position").addEventListener("input",event=>{
+    pauseReplay();replayIndex=Number(event.target.value);update();
+  });
+  node("replay-speed").addEventListener("change",event=>{replaySpeed=Number(event.target.value);});
+  update();
+}
+
 function paint(canvas, allValues, compact, isPrice, dates=[]) {
   const {width,height}=canvas.getBoundingClientRect();
   if (!width || !height) return;
@@ -219,7 +305,7 @@ function render() {
   node("title").textContent=title;
   node("subtitle").textContent=subtitle;
   node("breadcrumb").textContent=title.toUpperCase();
-  node("mode").textContent=demo?"Demonstration data":"Imported files";
+  node("mode").textContent=demo?"Demonstration data":data.ledger?.replay?.synthetic?"Synthetic simulation":"Imported files";
   node("demo").hidden=demo;
   for(const link of document.querySelectorAll("[data-page]")){
     if(link.dataset.page===page) link.setAttribute("aria-current","page");
@@ -227,6 +313,7 @@ function render() {
   }
   const views={
     overview:()=>renderOverview(stats,market),
+    replay:()=>renderReplay(),
     markets:()=>`<div class="grid halves">${pairs.map(pair=>panel(pairName(pair),miniMarket(pair,market[pair],false),"feature")).join("")}</div>`,
     trades:()=>`<section class="panel"><div class="rowhead"><h2>Closed positions</h2><label class="inline">Market <select id="trade-filter">
       ${["all",...pairs].map(pair=>`<option value="${pair}" ${tradeFilter===pair?"selected":""}>${pair==="all"?"All":pairName(pair)}</option>`).join("")}</select></label></div>
@@ -237,10 +324,13 @@ function render() {
     decisions:()=>renderDecisions(),
     status:()=>renderStatus(market)
   };
+  pauseReplay();
   riskObserver?.disconnect();
   node("view").innerHTML=views[page]();
   node("trade-filter")?.addEventListener("change",event=>{tradeFilter=event.target.value;render();node("trade-filter").focus();});
+  if(page==="replay") wireReplay(data.ledger?.replay?.frames ?? []);
   const draw=()=>{
+    if(node("replay-chart")) refreshReplay(data.ledger.replay.frames);
     const equity=node("equity");
     if(equity)paint(equity,stats.curve.map(item=>item.value),false,false);
     for(const pair of pairs){
@@ -255,7 +345,7 @@ function render() {
 
 node("import").addEventListener("click",()=>node("files").click());
 node("demo").addEventListener("click",()=>{
-  data=demonstration();demo=true;loaded={};
+  resetReplay();data=demonstration();demo=true;loaded={};
   node("notice").textContent="Showing demonstration data. Reimport files to restore your view.";
   render();
   node("import").focus();
@@ -271,6 +361,7 @@ node("files").addEventListener("change",async event=>{
     try{
       const {kind,data:value}=parseImport(file.name,await file.text());
       if(demo){data={};demo=false;}
+      if(kind==="ledger") resetReplay();
       data[kind]=value;loaded[kind]=file.name;
       messages.push("Loaded "+file.name+".");
     }catch(error){messages.push(file.name+": "+error.message);}
