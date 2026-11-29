@@ -6,6 +6,7 @@ const pages = {
   markets:["Markets","Historical midpoint prices for EUR/USD and GBP/USD."],
   trades:["Trade history","Closed simulated positions and their outcomes."],
   strategies:["Strategies","Results for each of SENTINEL’s five strategies."],
+  diagnostics:["Backtest diagnostics","Cost attribution, execution outcomes, and rejected setup diagnostics."],
   learning:["Model research","Offline learning experiments and held-out pattern outcomes."],
   research:["Research","Validation trials, holdout metrics, and backtest records."],
   risk:["Risk management","Drawdown, open exposure, and engine risk controls."],
@@ -38,6 +39,7 @@ let demo = true;
 let loaded = {};
 let tradeFilter = "all";
 let learningId = "";
+let diagnosticStrategy = "trend";
 let outcomeKind = "filled";
 let contextStrategy = "all";
 let riskObserver;
@@ -148,10 +150,11 @@ function renderLearning() {
   const selected=data.learning?.[learningId] ?? reports.at(-1);
   if (!selected) return panel("Model experiments",empty("Import a SENTINEL model research JSON to compare models and explore patterns."));
   const {identity,statistics,folds}=selected;
+  const cohortLabel=selected.outcome_origin==="counterfactual"?"Rejected what-if outcomes":"Filled simulated trades";
   const decimal=value=>Number.isFinite(value)?value.toFixed(3):"—";
   const meanR=value=>Number.isFinite(value)?value.toFixed(2)+" R":"—";
   const sameStudy=item=>["data_id","ledger_id","report_id","train_until","holdout_from"].every(key=>
-    typeof identity[key]==="string" && identity[key]===item.identity[key]) && item.synthetic===selected.synthetic;
+    typeof identity[key]==="string" && identity[key]===item.identity[key]) && item.synthetic===selected.synthetic && (item.outcome_origin ?? "filled")===(selected.outcome_origin ?? "filled");
   const cohort=selected.contexts.filter(item=>item.origin===outcomeKind &&
     (contextStrategy==="all" || item.strategy===contextStrategy));
   const foldRows=["train","validation","holdout"].map(key=>[human(key),num(folds[key].samples),
@@ -160,16 +163,17 @@ function renderLearning() {
     ${panel("Model version",`<label class="inline">Version <select id="learning-model">
       ${reports.map(item=>`<option value="${esc(item.model_id)}" ${item===selected?"selected":""}>${esc(item.model_id)}${item.synthetic?" · synthetic":""}</option>`).join("")}
     </select></label>`+rows([["Source",selected.synthetic?"Synthetic · software test":"User-supplied data"],
-      ["Status","Research only"],["Model","Regularized logistic classifier"],["Selected penalty",decimal(selected.model.penalty)],
-      ["Validation begins",date(identity.train_until)],["Holdout begins",date(identity.holdout_from)]]))}
+      ["Status","Research only"],["Training cohort",cohortLabel],["Model","Regularized logistic classifier"],["Selected penalty",decimal(selected.model.penalty)],
+      ["Validation begins",date(identity.train_until)],["Model evaluation begins",date(identity.holdout_from)]]))}
     ${panel("Learning statistics",rows([["Signal timestamps",num(statistics.signal_timestamps)],
       ["Resolved outcomes with features",num(statistics.resolved_outcomes)],
       ["Skipped for insufficient feature history",num(statistics.no_feature_history)],
       ["Removed at split boundaries",num(statistics.purged_boundary_outcomes)],
       ["Holdout what-if outcomes",num(statistics.holdout_counterfactuals)]])
-      +table("Chronological splits",["Split","Filled trades","Signal days","Wins"],foldRows,"No splits recorded."))}
+      +table("Chronological splits",["Split",cohortLabel,"Signal days","Wins"],foldRows,"No splits recorded."))}
   </div>
-  <div class="section">${panel("Same-holdout comparison",
+  <div class="section">${panel("Same-split comparison",
+    (selected.study_scope ? `<p>${esc(selected.study_scope)}</p>` : "")+
     "<p>Lower Brier scores indicate more accurate probabilities. Mean R is per selected outcome, without portfolio re-simulation.</p>"+
     table("Model holdout comparisons",["Model","Samples","Brier","Accuracy","Selected","Selected mean R"],
       selected.comparisons.map(item=>[human(item.model),num(item.holdout.samples),decimal(item.holdout.brier),
@@ -194,6 +198,45 @@ function renderLearning() {
       cohort.map(item=>[esc(item.regime),strategyName(item.strategy),human(item.pattern),num(item.samples),
         num(item.signal_days),pct(item.win_rate),meanR(item.mean_r),item.limited_support?"Limited":"Descriptive"]),
       "No matching held-out outcomes."))}`;
+}
+
+function renderDiagnostics() {
+  const audit=data.diagnostics;
+  if (!audit) return panel("Backtest audit",empty("Import a SENTINEL backtest diagnostics JSON."));
+  const meanR=value=>Number.isFinite(value)?value.toFixed(2)+" R":"—";
+  const candidate=audit.strategies[diagnosticStrategy];
+  const coverage=audit.coverage;
+  const gaps=coverage?.classification_counts;
+  const coverageView=gaps ? `<div class="section">${panel("Quote coverage",rows([
+    ["Likely holiday session gaps",num(gaps.likely_holiday_session_closure)],
+    ["Recurring source-session gaps",num(gaps.recurring_source_session_gap)],
+    ["Unexplained source gaps",num(gaps.unexplained_source_gap)],
+    ["Reserved test archives",num(coverage.reserved_archives)],
+    ["Reserved test data","Coverage checked only"]
+  ]))}</div>` : "";
+  return `<div class="section">${panel("Frozen strategy holdout",`<p>${date(audit.holdout_start)} – ${date(audit.holdout_end)}.
+    ${audit.synthetic?"Synthetic software test. ":""}Gross adds modeled costs back to the same fills. This holds entries and exits fixed.</p>`+
+    table("Holdout costs",["Strategy","Gross P&L","Spread","Slippage","Net P&L","Stops","Closed trades","Drawdown"],
+      Object.entries(strategies).map(([id,label])=>{const row=audit.strategies[id];return [label,fmt(row.cost_addback),fmt(row.spread),fmt(row.slippage),fmt(row.net),
+          num(row.stop_exits), num(row.count), pct(row.drawdown)];}),"No strategy data."))}</div>
+  <div class="section">${panel("Entry and exit behavior",
+    `<label class="inline">Strategy <select id="diagnostic-strategy">${Object.entries(strategies).map(([key,label])=>
+      `<option value="${key}" ${diagnosticStrategy===key?"selected":""}>${label}</option>`).join("")}</select></label>`+
+    rows([["Median entry spread",num(candidate.median_entry_spread)+" pips"],
+      ["Median holding time",num(candidate.median_holding_bars)+" candles"],
+      ["Average winner",fmt(candidate.mean_win)],["Average loser",fmt(candidate.mean_loss)]])+
+    table("Execution breakdown",["Dimension","Group","Trades","Net P&L","Mean R"],
+      ["pair","direction","session","exit_reason","regime"].flatMap(group=>candidate.outcomes_by[group].map(item=>
+        [human(group),esc(item.group),num(item.count),fmt(item.net),meanR(item.mean_r)])),"No closed trades."))}</div>
+  ${coverageView}${panel("Later replay • rejected what-if outcomes",`<p>Reason counts overlap. Outcomes are independent hypotheticals and are not portfolio trades.</p>`+
+    rows([["Portfolio net P&L",fmt(audit.portfolio.net)],["Portfolio trades",num(audit.portfolio.count)],
+      ["Rejected",num(audit.rejected.count)],["Resolved",num(audit.rejected.resolved)]])+
+    table("Rejected by strategy",["Strategy","Rejected","Resolved","Positive","Mean R"],
+      audit.rejected.strategies.map(item=>[strategyName(item.strategy),num(item.rejected),num(item.resolved),
+        num(item.positive),meanR(item.mean_r)]),"No rejected opportunities.")+
+    table("Rejection reasons",["Reason","Rejected","Resolved","Mean R"],
+      audit.rejected.reasons.map(item=>[human(item.reason),num(item.rejected),num(item.resolved),meanR(item.mean_r)]),
+      "No rejection reasons."))}`;
 }
 
 function renderRisk(stats) {
@@ -379,6 +422,7 @@ function render() {
     strategies:()=>renderStrategies(stats),
     research:()=>renderResearch(stats),
     learning:()=>renderLearning(),
+    diagnostics:()=>renderDiagnostics(),
     risk:()=>renderRisk(stats),
     decisions:()=>renderDecisions(),
     status:()=>renderStatus(market)
@@ -388,6 +432,7 @@ function render() {
   node("view").innerHTML=views[page]();
   node("trade-filter")?.addEventListener("change",event=>{tradeFilter=event.target.value;render();node("trade-filter").focus();});
   for (const [id,apply] of [["learning-model",value=>{learningId=value;}],
+    ["diagnostic-strategy",value=>{diagnosticStrategy=value;}],
     ["learning-origin",value=>{outcomeKind=value;}],["learning-strategy",value=>{contextStrategy=value;}]]) {
     node(id)?.addEventListener("change",event=>{apply(event.target.value);render();node(id)?.focus();});
   }
@@ -429,6 +474,7 @@ node("files").addEventListener("change",async event=>{
         data.learning ??= {};
         data.learning[value.model_id]=value;
         learningId=value.model_id;
+        outcomeKind=value.outcome_origin ?? "filled";
       } else {
         data[kind]=value;
         loaded[kind]=file.name;

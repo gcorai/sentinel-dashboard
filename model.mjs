@@ -55,9 +55,22 @@ export function parseImport(fileName, text) {
   }
 
   const value = JSON.parse(text);
+  if (object(value) && value.kind === "sentinel-backtest-diagnostics") {
+    check(value.version === 1 && typeof value.synthetic === "boolean" &&
+      object(value.strategies) && Object.keys(strategies).every(key=>{
+        const item=value.strategies[key];
+        return object(item) && object(item.outcomes_by) &&
+          ["pair","direction","session","exit_reason","regime"].every(group=>
+            Array.isArray(item.outcomes_by[group]) && item.outcomes_by[group].every(object));
+      }) && object(value.rejected) && Array.isArray(value.rejected.strategies) &&
+      value.rejected.strategies.every(object) && Array.isArray(value.rejected.reasons) &&
+      value.rejected.reasons.every(object) && object(value.portfolio), "Invalid backtest diagnostic report.");
+    return {kind:"diagnostics",data:value};
+  }
   if (object(value) && value.kind === "sentinel-ml-research") {
     check(value.version === 1 && /^ml-[0-9a-f]{20}$/.test(value.model_id) &&
       typeof value.synthetic === "boolean" && value.status === "research_only" &&
+      (value.outcome_origin === undefined || ["filled","counterfactual"].includes(value.outcome_origin)) &&
       object(value.identity) && object(value.model) && object(value.statistics) && object(value.folds) &&
       Array.isArray(value.features) && Array.isArray(value.model.weights) &&
       value.features.length === value.model.weights.length && value.model.weights.every(finite) &&
@@ -92,7 +105,7 @@ export function parseImport(fileName, text) {
       Array.isArray(entry.trials) && entry.trials.every(object)), "Research report has invalid strategy results.");
     return {kind:"report", data:value};
   }
-  throw new Error("Choose a SENTINEL ledger JSON, validation or model research report JSON, or candle CSV.");
+  throw new Error("Choose a SENTINEL ledger JSON, validation, diagnostics or model research report JSON, or candle CSV.");
 }
 
 export function validateReplay(replay) {
