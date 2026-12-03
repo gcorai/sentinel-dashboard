@@ -111,12 +111,21 @@ export function parseImport(fileName, text) {
 export function validateReplay(replay) {
   check(object(replay) && replay.version === 1 && typeof replay.synthetic === "boolean" &&
     typeof replay.complete === "boolean" && Array.isArray(replay.frames), "Unknown replay format.");
+  const baseline = replay.research_baseline;
+  check(baseline === undefined || (!replay.synthetic && object(baseline) &&
+    finite(baseline.probability) && baseline.probability >= 0 && baseline.probability <= 1 &&
+    Number.isInteger(baseline.dates) && baseline.dates > 0 && time(baseline.before) &&
+    replay.frames.length && Date.parse(baseline.before) <= Date.parse(replay.frames[0]?.time)),
+    "Invalid or forward-looking replay research baseline.");
   let previous = -Infinity;
   for (const frame of replay.frames) {
     check(object(frame) && time(frame.time) && Date.parse(frame.time) > previous &&
       [frame.cash, frame.equity, frame.drawdown].every(finite) &&
       [frame.open_positions, frame.closed_trades, frame.signals].every(value => Number.isInteger(value) && value >= 0) &&
-      object(frame.prices) && Object.values(frame.prices).every(value => finite(value) && value > 0),
+      object(frame.prices) && Object.values(frame.prices).every(value => finite(value) && value > 0) &&
+      (frame.spreads === undefined || (object(frame.spreads) &&
+        Object.values(frame.spreads).every(value => finite(value) && value >= 0))) &&
+      (frame.eligible === undefined || (Array.isArray(frame.eligible) && frame.eligible.every(knownStrategy))),
       "Replay contains an invalid or out-of-order frame.");
     previous = Date.parse(frame.time);
   }
@@ -179,4 +188,39 @@ export function demonstration() {
   const report = {interval:"H1",validated_through:stamp(47),holdout_start:stamp(7),rules:[{strategy:"trend"}],research,
     portfolio:{trades:33,net:1183.56,expectancy:1183.56/33,drawdown:.021,days:31}};
   return {ledger,report,candles};
+}
+
+
+export function validateMonitor(value) {
+  check(object(value) && value.kind === "sentinel-paper-monitor" && value.version === 1 &&
+    value.mode === "paper" && value.execution_policy === "validated_rules_only" &&
+    (value.synthetic === undefined || (typeof value.synthetic === "boolean" && time(value.published_at))) &&
+    (value.historical_replay === undefined || (typeof value.historical_replay === "boolean" &&
+      (!value.historical_replay || (!value.synthetic && time(value.published_at))))) &&
+    object(value.health) && time(value.health.heartbeat_at) &&
+    ["ready","market_closed","degraded","stopped"].includes(value.health.status) &&
+    Array.isArray(value.eligible_strategies) && value.eligible_strategies.every(knownStrategy) &&
+    (value.ledger_cursor === null || time(value.ledger_cursor)), "Invalid private paper monitor snapshot.");
+  const validRow = row => object(row) && Number.isInteger(row.trades) && row.trades >= 0 &&
+    finite(row.net) && (row.win_rate === null || (finite(row.win_rate) && row.win_rate >= 0 && row.win_rate <= 1));
+  const payload = value.performance;
+  check(payload === null || (validRow(payload) &&
+    [payload.cash,payload.equity,payload.drawdown].every(finite) &&
+    [payload.open_positions,payload.pending_signals].every(number=>Number.isInteger(number) && number>=0) &&
+    object(payload.strategies) && Object.keys(strategies).every(key=>validRow(payload.strategies[key]))),
+    "Invalid private paper performance snapshot.");
+  return value;
+}
+
+// A recorded final ledger may contain information from after the playback cursor.
+export function replayDetails(ledger, frame) {
+  const at = Date.parse(frame.time);
+  const decisions = ledger.decisions.slice(0, frame.signals).slice(-12).reverse().map(item => ({
+    ...item,
+    status: Date.parse(item.evaluated_at) <= at ? item.status : "pending",
+    reasons: Date.parse(item.evaluated_at) <= at ? item.reasons ?? [] : [],
+  }));
+  const positions = [...ledger.positions, ...ledger.trades].filter(item =>
+    Date.parse(item.entry_time) <= at && (!item.exit_time || Date.parse(item.exit_time) > at));
+  return {decisions, positions};
 }

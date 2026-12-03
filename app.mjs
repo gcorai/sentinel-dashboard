@@ -1,4 +1,4 @@
-import {account, demonstration, pairs, parseImport, rejectedStats, strategies} from "./model.mjs";
+import {account, demonstration, pairs, parseImport, replayDetails, rejectedStats, strategies} from "./model.mjs";
 
 const pages = {
   overview:["Overview","Account performance and recent simulated activity."],
@@ -287,11 +287,11 @@ function renderStatus(market) {
 function renderReplay() {
   const replay = data.ledger?.replay;
   if (!replay?.frames.length) return panel("Engine playback",
-    empty("Import a simulation export with replay frames to start playback."));
+    empty("Choose Import files and select a replay JSON from Files. The browser reads the file locally."));
   const length = replay.frames.length;
   return `<div class="grid split">
     ${panel("Recorded equity", `<p>${replay.synthetic ? "Synthetic software-test data." : "Imported historical simulation."}
-      Playback uses recorded results. The chart shows up to 500 frames.</p>
+      This is recorded historical playback. The controls replay saved paper-engine decisions and do not run a live trading engine. The chart shows up to 500 frames.</p>
       <div class="replay-controls inline">
         <button id="play" type="button" class="primary">Start</button>
         <button id="pause" type="button" class="subtle" disabled>Pause</button>
@@ -304,14 +304,23 @@ function renderReplay() {
       ${chart("replay-chart","Marked equity through the selected replay frame")}`, "feature")}
     ${panel("Selected timestamp", rows([
       ["Run status",replay.complete ? "Complete export" : "Checkpoint export"],
-      ["Closed candle time",'<span id="frame-time"></span>'],
+      ["Candle timestamp (UTC)",'<span id="frame-time"></span>'],
       ["Virtual cash",'<span id="frame-cash"></span>'],["Marked equity",'<span id="frame-equity"></span>'],
       ["Maximum drawdown so far",'<span id="frame-drawdown"></span>'],
       ["Open positions",'<span id="frame-positions"></span>'],
       ["Closed simulated trades",'<span id="frame-trades"></span>'],
       ["Logged decisions",'<span id="frame-signals"></span>'],
-      ...pairs.map(pair=>[pairName(pair),`<span id="frame-${pair}"></span>`])
+      ...pairs.map(pair=>[pairName(pair),`<span id="frame-${pair}"></span>`]),
+      ["Validated strategies",'<span id="frame-eligible"></span>']
     ]))}
+    ${panel("Strategy decisions", '<div id="frame-decisions"></div>')}
+    ${panel("Simulated positions", '<div id="frame-book"></div>')}
+    ${panel("Experimental research forecast", replay.research_baseline ?
+      `<p>Training-only baseline probability of a positive hypothetical outcome</p>
+      <div class="value">${pct(replay.research_baseline.probability)}</div>
+      <p class="muted">Fixed across candles. Estimated from
+      ${num(replay.research_baseline.dates)} earlier signal dates. Paper execution uses only validated strategies and risk controls.</p>` :
+      empty("No time-aligned experimental forecast accompanies this export."))}
   </div>`;
 }
 
@@ -326,7 +335,21 @@ function refreshReplay(frames) {
   node("frame-positions").textContent=num(frame.open_positions);
   node("frame-trades").textContent=num(frame.closed_trades);
   node("frame-signals").textContent=num(frame.signals);
-  for (const pair of pairs) node("frame-"+pair).textContent=price(frame.prices[pair]);
+  for (const pair of pairs) {
+    const spread=frame.spreads?.[pair];
+    const close=frame.prices[pair];
+    node("frame-"+pair).textContent=price(close) + (Number.isFinite(spread) ?
+      ` · ${(spread * 10000).toFixed(2)} pip spread` : "") +
+      (typeof frame.regimes?.[pair] === "string" ? ` · ${frame.regimes[pair]}` : "");
+  }
+  node("frame-eligible").textContent=frame.eligible ? frame.eligible.map(strategyName).join(", ") || "None qualified" : "Unavailable";
+  const detail=replayDetails(data.ledger,frame);
+  node("frame-decisions").innerHTML=table("Recent strategy decisions",["Signal","Pair","Strategy","Status","Reason"],
+    detail.decisions.map(item=>[date(item.time),pairName(item.pair),strategyName(item.rule?.strategy),
+      human(item.status),item.reasons.map(human).join(", ") || "—"]), "No decisions at this point.");
+  node("frame-book").innerHTML=table("Open simulated positions",["Pair","Side","Entry","Stop","Target"],
+    detail.positions.map(item=>[pairName(item.pair),item.direction===1?"Long":"Short",
+      price(item.entry),price(item.stop),price(item.target)]), "The paper portfolio is flat.");
   node("pause").disabled=replayTimer===null;
   node("play").textContent=replayIndex===frames.length-1 ? "Play again" : replayIndex ? "Resume" : "Start";
   node("play").disabled=replayTimer!==null || frames.length<2;
